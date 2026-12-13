@@ -10,24 +10,64 @@ class NativeDialogPlusAction {
   final NativeDialogPlusActionStyle style;
 
   /// Callback when the user clicks the action
-  /// If this callback is null, then the action is disabled
+  /// If this and [onTextPressed] are null, then the action is disabled
   final VoidCallback? onPressed;
+
+  /// Callback with the trimmed text of the dialog's [NativeDialogPlusTextField]
+  /// when the user clicks the action.
+  /// The action is only enabled while the text satisfies
+  /// [NativeDialogPlusTextField.minLength].
+  final ValueChanged<String>? onTextPressed;
 
   NativeDialogPlusAction({
     required this.text,
     this.style = NativeDialogPlusActionStyle.defaultStyle,
     this.onPressed,
+    this.onTextPressed,
   });
 
   /// Get if the action is enabled or not
-  bool get enabled => onPressed != null;
+  bool get enabled => onPressed != null || onTextPressed != null;
 
   Map<dynamic, dynamic> toJson() {
     return {
       "text": text,
       "style": style.index,
       "enabled": enabled,
+      "requiresText": onTextPressed != null,
       "destructive": style == NativeDialogPlusActionStyle.destructive
+    };
+  }
+}
+
+/// A text field shown in an alert, supported on iOS and Android.
+class NativeDialogPlusTextField {
+  /// Text the field starts with, selected so typing replaces it.
+  final String text;
+
+  /// Placeholder shown while the field is empty.
+  final String? placeholder;
+
+  /// Minimum trimmed length before actions with
+  /// [NativeDialogPlusAction.onTextPressed] are enabled.
+  final int minLength;
+
+  /// Maximum number of characters the field accepts.
+  final int? maxLength;
+
+  const NativeDialogPlusTextField({
+    this.text = '',
+    this.placeholder,
+    this.minLength = 1,
+    this.maxLength,
+  });
+
+  Map<dynamic, dynamic> toJson() {
+    return {
+      "text": text,
+      "placeholder": placeholder,
+      "minLength": minLength,
+      "maxLength": maxLength,
     };
   }
 }
@@ -79,29 +119,42 @@ class NativeDialogPlus {
   /// Defaults to `true`.
   final bool cancelable;
 
+  /// Text field shown in the dialog. Only supported with
+  /// [NativeDialogPlusStyle.alert] on iOS and Android.
+  final NativeDialogPlusTextField? textField;
+
   NativeDialogPlus({
     this.title,
     this.message,
     this.style = NativeDialogPlusStyle.alert,
     required this.actions,
     this.cancelable = true,
+    this.textField,
   });
 
   /// Shows the native iOS Dialog and calls the specific `onPressed` handler
   ///
   /// [WrongPlatformException] if `.show()` was not called on a iOS Platform
   Future<void> show() async {
-    final result = await _channel.invokeMethod<int>("showDialog", {
-          "title": title,
-          "message": message,
-          "style": style.index,
-          "actions": [for (var action in actions) action.toJson()],
-          "cancelable": cancelable,
-        }) ??
-        -1;
-    if (result == -1) return;
-    var action = actions[result];
-    if (!action.enabled || action.onPressed == null) return;
-    action.onPressed!();
+    final result = await _channel.invokeMethod<Object?>("showDialog", {
+      "title": title,
+      "message": message,
+      "style": style.index,
+      "actions": [for (var action in actions) action.toJson()],
+      "cancelable": cancelable,
+      "textField": textField?.toJson(),
+    });
+    final (index, text) = switch (result) {
+      {'index': int index, 'text': String text} => (index, text),
+      int index => (index, textField?.text ?? ''),
+      _ => (-1, ''),
+    };
+    if (index < 0 || index >= actions.length) return;
+    final action = actions[index];
+    if (action.onTextPressed case final onTextPressed?) {
+      onTextPressed(text.trim());
+    } else {
+      action.onPressed?.call();
+    }
   }
 }

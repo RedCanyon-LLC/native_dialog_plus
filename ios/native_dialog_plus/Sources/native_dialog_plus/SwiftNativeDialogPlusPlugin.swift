@@ -24,6 +24,8 @@ public class SwiftNativeDialogPlusPlugin: NSObject, FlutterPlugin {
     }
   }
 
+  private var textFieldHandler: TextFieldHandler?
+
   private var controller: UIViewController? {
     return UIApplication.shared.keyWindow?.rootViewController
   }
@@ -88,11 +90,33 @@ public class SwiftNativeDialogPlusPlugin: NSObject, FlutterPlugin {
 
     let alert = UIAlertController(title: title, message: message, preferredStyle: alertStyle!)
 
+    var handler: TextFieldHandler?
+    if alertStyle == .alert, let textFieldArgs = args.value(forKey: "textField") as? NSDictionary {
+      let textHandler = TextFieldHandler(
+        minLength: textFieldArgs.value(forKey: "minLength") as? Int ?? 1,
+        maxLength: textFieldArgs.value(forKey: "maxLength") as? Int)
+      alert.addTextField { field in
+        field.text = textFieldArgs.value(forKey: "text") as? String
+        field.placeholder = textFieldArgs.value(forKey: "placeholder") as? String
+        field.autocapitalizationType = .words
+        field.clearButtonMode = .whileEditing
+        field.delegate = textHandler
+        field.addTarget(
+          textHandler, action: #selector(TextFieldHandler.textChanged(_:)),
+          for: .editingChanged)
+        textHandler.field = field
+      }
+      handler = textHandler
+    }
+    textFieldHandler = handler
+    let hasTextField = handler != nil
+
     let actions = args.value(forKey: "actions") as! [NSDictionary]
 
     for (index, action) in actions.enumerated() {
       let title = action.value(forKey: "text") as! String
       let enabled = action.value(forKey: "enabled") as! Bool
+      let requiresText = action.value(forKey: "requiresText") as? Bool ?? false
 
       var actionStyle = indexToActionStyle(action.value(forKey: "style") as! Int)
       if actionStyle == nil {
@@ -102,21 +126,68 @@ public class SwiftNativeDialogPlusPlugin: NSObject, FlutterPlugin {
 
       let alertAction = UIAlertAction(
         title: title, style: actionStyle!,
-        handler: { _ in
-          result(index)
+        handler: { [weak self, weak alert] _ in
+          if hasTextField {
+            result(["index": index, "text": alert?.textFields?.first?.text ?? ""])
+          } else {
+            result(index)
+          }
+          self?.textFieldHandler = nil
         })
       alertAction.isEnabled = enabled
+      if enabled && requiresText {
+        handler?.textActions.append(alertAction)
+      }
       alert.addAction(alertAction)
 
     }
+    handler?.updateActions()
 
     guard let controller = controller else {
       result(unavailableError)
       return
     }
-    controller.present(alert, animated: true)
+    controller.present(alert, animated: true) {
+      handler?.field?.selectAll(nil)
+    }
   }
 
+}
+
+/// Caps the alert's text field at `maxLength` and enables the actions that
+/// need text once the trimmed text has `minLength` characters.
+class TextFieldHandler: NSObject, UITextFieldDelegate {
+  let minLength: Int
+  let maxLength: Int?
+  weak var field: UITextField?
+  var textActions: [UIAlertAction] = []
+
+  init(minLength: Int, maxLength: Int?) {
+    self.minLength = minLength
+    self.maxLength = maxLength
+  }
+
+  @objc func textChanged(_ field: UITextField) {
+    updateActions()
+  }
+
+  func updateActions() {
+    let trimmed = (field?.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    for action in textActions {
+      action.isEnabled = trimmed.count >= minLength
+    }
+  }
+
+  func textField(
+    _ textField: UITextField, shouldChangeCharactersIn range: NSRange,
+    replacementString string: String
+  ) -> Bool {
+    guard let maxLength = maxLength,
+      let current = textField.text,
+      let textRange = Range(range, in: current)
+    else { return true }
+    return current.replacingCharacters(in: textRange, with: string).count <= maxLength
+  }
 }
 
 /// Runs `block`, returning any thrown Swift error instead of propagating it.

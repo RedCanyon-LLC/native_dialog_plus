@@ -26,6 +26,11 @@
 
 -- Fix Dialogs not working in Macos
 
+## 1.3.0
+
+- [iOS/Android] Alerts can show a text field via the new `textField` parameter (`NativeDialogPlusTextField` with `text`, `placeholder`, `minLength`, `maxLength`)
+- New `NativeDialogPlusAction.onTextPressed` receives the trimmed text and is only enabled while the text has at least `minLength` characters
+
 ## 1.2.0
 
 - [iOS] Working Swift Package Manager support: `Package.swift` moved to `ios/native_dialog_plus/Package.swift` with the `FlutterFramework` dependency, matching the official Flutter SPM plugin template (thanks @sunweiyang #20 and @nasikhunamin #19)

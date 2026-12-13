@@ -1,7 +1,14 @@
 package com.josephabel.native_dialog_plus
 
+import android.text.Editable
+import android.text.InputFilter
+import android.text.InputType
+import android.text.TextWatcher
 import android.util.TypedValue
 import android.view.View
+import android.view.WindowManager
+import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.TextView
 import android.widget.LinearLayout
 import android.widget.Button
@@ -43,12 +50,14 @@ class NativeDialogPlusPlugin: FlutterPlugin, MethodCallHandler, ActivityAware {
                 val buttons = call.argument<List<Map<String, Any>>>("actions")
                 val styleShow = call.argument<Int>("style")
 
-                if (buttons != null) {                    
+                if (buttons != null) {
                     val cancelable = call.argument<Boolean>("cancelable") ?: true
+                    val textField = call.argument<Map<String, Any?>>("textField")
                     val buttonConfigs = buttons.mapIndexed { index, button ->
                         val text = button["text"] as String
                         val style = button["style"] as Int
-                        NativeDialogPlusAction(text, style) {
+                        val requiresText = button["requiresText"] as? Boolean ?: false
+                        NativeDialogPlusAction(text, style, requiresText) {
                             result.success(index)
                         }
                     }
@@ -60,7 +69,7 @@ class NativeDialogPlusPlugin: FlutterPlugin, MethodCallHandler, ActivityAware {
                         showActionSheet(title, buttonConfigs, cancelable, result)
                     } else {
                         // Default Alert style
-                        showDialog(title, message, buttonConfigs, cancelable, result)
+                        showDialog(title, message, buttonConfigs, cancelable, textField, result)
                     }
                     
                 } else {
@@ -173,16 +182,36 @@ class NativeDialogPlusPlugin: FlutterPlugin, MethodCallHandler, ActivityAware {
         message: String,
         buttons: List<NativeDialogPlusAction>,
         cancelable: Boolean,
+        textField: Map<String, Any?>?,
         result: Result
     ) {
-        val builder = AlertDialog.Builder(activity ?: throw NullPointerException(), R.style.NativeDialogStyle)
+        val context = activity ?: throw NullPointerException()
+        val builder = AlertDialog.Builder(context, R.style.NativeDialogStyle)
             .setTitle(title)
             .setMessage(message)
             .setCancelable(cancelable)
 
+        val editText = textField?.let { createEditText(context, it) }
+        if (editText != null) {
+            val padding = TypedValue.applyDimension(
+                TypedValue.COMPLEX_UNIT_DIP, 20f, context.resources.displayMetrics
+            ).toInt()
+            val container = FrameLayout(context).apply {
+                setPadding(padding, padding / 2, padding, 0)
+                addView(editText)
+            }
+            builder.setView(container)
+        }
+
         // Add buttons to the dialog
         buttons.forEachIndexed { index, action ->
-            val listener = DialogInterface.OnClickListener { _, _ -> result.success(index) }
+            val listener = DialogInterface.OnClickListener { _, _ ->
+                if (editText != null) {
+                    result.success(mapOf("index" to index, "text" to editText.text.toString()))
+                } else {
+                    result.success(index)
+                }
+            }
             when (action.style) {
                 0 -> builder.setPositiveButton(action.text, listener)
                 1 -> builder.setNeutralButton(action.text, listener)
@@ -200,12 +229,59 @@ class NativeDialogPlusPlugin: FlutterPlugin, MethodCallHandler, ActivityAware {
         val inset = InsetDrawable(back, 20, 20, 20, 20)
         alertDialog.window?.setBackgroundDrawable(inset)
 
+        if (editText != null) {
+            alertDialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
+        }
+
         alertDialog.show()
 
         alertDialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.setTextColor(Color.RED)
         alertDialog.getButton(AlertDialog.BUTTON_POSITIVE)?.setTextColor(Color.parseColor("#2196F3"))
+
+        if (editText != null && textField != null) {
+            val minLength = (textField["minLength"] as? Int) ?: 1
+            val textButtons = buttons.mapNotNull { action ->
+                if (!action.requiresText) return@mapNotNull null
+                when (action.style) {
+                    0 -> alertDialog.getButton(AlertDialog.BUTTON_POSITIVE)
+                    1 -> alertDialog.getButton(AlertDialog.BUTTON_NEUTRAL)
+                    2 -> alertDialog.getButton(AlertDialog.BUTTON_NEGATIVE)
+                    else -> null
+                }
+            }
+            val updateButtons = {
+                val enabled = editText.text.toString().trim().length >= minLength
+                textButtons.forEach { it.isEnabled = enabled }
+            }
+            editText.addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+                override fun afterTextChanged(s: Editable?) = updateButtons()
+            })
+            updateButtons()
+            editText.requestFocus()
+        }
     }
 
-    data class NativeDialogPlusAction(val text: String, val style: Int, val onPressed: () -> Unit)
+    private fun createEditText(context: Context, textField: Map<String, Any?>): EditText {
+        return EditText(context).apply {
+            (textField["maxLength"] as? Int)?.let {
+                filters = arrayOf(InputFilter.LengthFilter(it))
+            }
+            setText(textField["text"] as? String ?: "")
+            hint = textField["placeholder"] as? String
+            isSingleLine = true
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS
+            setSelectAllOnFocus(true)
+            selectAll()
+        }
+    }
+
+    data class NativeDialogPlusAction(
+        val text: String,
+        val style: Int,
+        val requiresText: Boolean,
+        val onPressed: () -> Unit
+    )
 
 }
