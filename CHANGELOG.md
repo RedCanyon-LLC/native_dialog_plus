@@ -26,6 +26,10 @@
 
 -- Fix Dialogs not working in Macos
 
+## 1.3.1
+
+- [Android] Build with AGP 9: compileSdk 36, minSdk 24, Java/Kotlin 17, and the namespace set in Gradle instead of the manifest
+
 ## 1.3.0
 
 - [iOS/Android] Alerts can show a text field via the new `textField` parameter (`NativeDialogPlusTextField` with `text`, `placeholder`, `minLength`, `maxLength`)
